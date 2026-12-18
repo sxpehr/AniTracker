@@ -100,11 +100,13 @@ function defaults() {
       layout: 'classic',
       sections: [...DEFAULT_SECTIONS],
       featuredReviewId: null,
+      tags: [], // picked profile tag keys (max 5) — see features/profileTags.js
       customizedAt: null,
     },
     activity: { style: 'full', color: 'cover', show: [...DEFAULT_ACTIVITY_FIELDS] },
     privacy: { profile: 'public', hide: [] },
     prefs: { timezone: DEFAULT_TZ, recapDm: false, spoilerDefault: false, lastRecapSent: null },
+    earnedTags: {}, // profile tags unlocked: { key: ISO date | 'grant' }
     favorites: [],
     watchlist: [],
     recommendations: [],

@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const https = require('https');
 const dns = require('dns').promises;
 const net = require('net');
 const { getMediaLite } = require('./anilistSocial');
@@ -228,51 +229,66 @@ async function validatePublicImageUrl(value) {
   return u;
 }
 
+function requestPinnedImage(u, address) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      protocol: 'https:',
+      hostname: u.hostname,
+      port: 443,
+      path: `${u.pathname}${u.search}`,
+      method: 'GET',
+      servername: u.hostname,
+      rejectUnauthorized: true,
+      signal: AbortSignal.timeout(12000),
+      headers: { 'User-Agent': 'AniTrackerBot/1.0', Accept: 'image/*' },
+      // Pin the already-vetted DNS answer. This prevents a second DNS lookup
+      // from resolving to a private address after validation (DNS rebinding).
+      lookup: (_hostname, _options, callback) => callback(null, address, net.isIPv6(address) ? 6 : 4),
+    }, (res) => resolve({ req, res }));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 async function fetchUserImage(url) {
   let current = await validatePublicImageUrl(url);
   for (let redirects = 0; redirects <= MAX_IMAGE_REDIRECTS; redirects++) {
-    const res = await fetch(current, {
-      signal: AbortSignal.timeout(12000),
-      redirect: 'manual',
-      headers: { 'User-Agent': 'AniTrackerBot/1.0', Accept: 'image/*' },
-    });
+    const host = current.hostname.toLowerCase().replace(/\\.$/, '');
+    const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true, verbatim: true });
+    if (!addrs.length || addrs.some((x) => isPrivateIp(x.address))) throw new Error('blocked address');
+    const { res } = await requestPinnedImage(current, addrs[0].address);
 
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const location = res.headers.get('location');
+    if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+      const location = res.headers.location;
+      res.resume();
       if (!location || redirects === MAX_IMAGE_REDIRECTS) throw new Error('too many or invalid image redirects');
-      await res.body?.cancel().catch(() => {});
       current = await validatePublicImageUrl(new URL(location, current).toString());
       continue;
     }
 
-    if (!res.ok) throw new Error(`image ${res.status}`);
-    const type = res.headers.get('content-type') || '';
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      res.resume();
+      throw new Error(`image ${res.statusCode}`);
+    }
+    const type = String(res.headers['content-type'] || '');
     if (!/^image\\/(?:png|jpeg|gif|webp|avif)(?:\\s*;|$)/i.test(type)) {
-      await res.body?.cancel().catch(() => {});
+      res.resume();
       throw new Error('unsupported image type');
     }
-    const length = Number(res.headers.get('content-length') || 0);
+    const length = Number(res.headers['content-length'] || 0);
     if (length > MAX_DOWNLOAD) {
-      await res.body?.cancel().catch(() => {});
+      res.resume();
       throw new Error('image too large');
     }
-    if (!res.body) throw new Error('empty image response');
-    const reader = res.body.getReader();
     const chunks = [];
     let size = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > MAX_DOWNLOAD) {
-          await reader.cancel().catch(() => {});
-          throw new Error('image too large');
-        }
-        chunks.push(Buffer.from(value));
+    for await (const chunk of res) {
+      size += chunk.length;
+      if (size > MAX_DOWNLOAD) {
+        res.destroy();
+        throw new Error('image too large');
       }
-    } finally {
-      reader.releaseLock();
+      chunks.push(chunk);
     }
     return Buffer.concat(chunks, size);
   }

@@ -187,6 +187,9 @@ client.on(Events.ShardResume, (id) => console.log(`[discord] shard ${id} resumed
  * ------------------------------------------------------------------------- */
 const PORT = process.env.PORT || 3000;
 const app = express();
+// Render terminates TLS at its edge proxy. Trust that single proxy hop so
+// req.ip reflects the real client for dashboard login throttling.
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
 app.get('/', (req, res) => {

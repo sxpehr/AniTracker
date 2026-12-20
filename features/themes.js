@@ -220,7 +220,7 @@ async function validatePublicImageUrl(value) {
   if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) {
     throw new Error('only public HTTPS image URLs on port 443 are allowed');
   }
-  const host = u.hostname.toLowerCase().replace(/\\.$/, '');
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
   if (!host || host === 'localhost' || host.endsWith('.localhost') ||
       host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test')) {
     throw new Error('blocked host');
@@ -254,7 +254,7 @@ function requestPinnedImage(u, address) {
 async function fetchUserImage(url) {
   let current = await validatePublicImageUrl(url);
   for (let redirects = 0; redirects <= MAX_IMAGE_REDIRECTS; redirects++) {
-    const host = current.hostname.toLowerCase().replace(/\\.$/, '');
+    const host = current.hostname.toLowerCase().replace(/\.$/, '');
     const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true, verbatim: true });
     if (!addrs.length || addrs.some((x) => isPrivateIp(x.address))) throw new Error('blocked address');
     const { res } = await requestPinnedImage(current, addrs[0].address);
@@ -272,7 +272,7 @@ async function fetchUserImage(url) {
       throw new Error(`image ${res.statusCode}`);
     }
     const type = String(res.headers['content-type'] || '');
-    if (!/^image\\/(?:png|jpeg|gif|webp|avif)(?:\\s*;|$)/i.test(type)) {
+    if (!/^image\/(?:png|jpeg|gif|webp|avif)(?:\s*;|$)/i.test(type)) {
       res.resume();
       throw new Error('unsupported image type');
     }

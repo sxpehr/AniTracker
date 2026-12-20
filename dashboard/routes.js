@@ -89,6 +89,42 @@ function buildDashboardRouter(client, deps) {
 
   router.use(express.json({ limit: '100kb' }));
 
+  // Cookie-authenticated state changes must originate from this same host.
+  // The dashboard uses same-origin fetch(), which supplies the Origin header.
+  router.use((req, res, next) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+    const origin = req.get('origin');
+    const host = req.get('host');
+    if (!origin || !host) return res.status(403).json({ error: 'Cross-origin request blocked.' });
+    try {
+      if (new URL(origin).host !== host) return res.status(403).json({ error: 'Cross-origin request blocked.' });
+    } catch {
+      return res.status(403).json({ error: 'Invalid request origin.' });
+    }
+    next();
+  });
+
+  // In-memory login throttling. The proxy-aware req.ip is configured in index.js.
+  const loginAttempts = new Map();
+  const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+  const LOGIN_MAX_ATTEMPTS = 8;
+  function loginRateLimit(req, res, next) {
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    let bucket = loginAttempts.get(key);
+    if (!bucket || now - bucket.startedAt >= LOGIN_WINDOW_MS) {
+      bucket = { startedAt: now, count: 0 };
+      loginAttempts.set(key, bucket);
+    }
+    if (bucket.count >= LOGIN_MAX_ATTEMPTS) {
+      const retryAfter = Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - bucket.startedAt)) / 1000));
+      res.set('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: 'Too many login attempts. Try again later.' });
+    }
+    bucket.count += 1;
+    next();
+  }
+
   // Discord ids -> readable usernames (cache first, then a bounded fetch).
   async function resolveUserNames(ids) {
     const unique = [...new Set(ids.filter(Boolean))];
@@ -115,7 +151,7 @@ function buildDashboardRouter(client, deps) {
   }
 
   // ---- Auth ----------------------------------------------------------
-  router.post('/login', (req, res) => {
+  router.post('/login', loginRateLimit, (req, res) => {
     const { password } = req.body || {};
     const expected = process.env.DASHBOARD_PASSWORD;
     if (!expected) {
@@ -127,6 +163,7 @@ function buildDashboardRouter(client, deps) {
     if (typeof password !== 'string' || !crypto.timingSafeEqual(a, b)) {
       return res.status(401).json({ error: 'Incorrect password.' });
     }
+    loginAttempts.delete(req.ip || req.socket.remoteAddress || 'unknown');
     setSessionCookie(res);
     res.json({ ok: true });
   });

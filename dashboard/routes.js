@@ -111,6 +111,13 @@ function buildDashboardRouter(client, deps) {
   function loginRateLimit(req, res, next) {
     const key = req.ip || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
+    // Keep the throttle map bounded and discard expired client entries.
+    if (loginAttempts.size > 5000) {
+      for (const [ip, entry] of loginAttempts) {
+        if (now - entry.startedAt >= LOGIN_WINDOW_MS) loginAttempts.delete(ip);
+      }
+      while (loginAttempts.size > 5000) loginAttempts.delete(loginAttempts.keys().next().value);
+    }
     let bucket = loginAttempts.get(key);
     if (!bucket || now - bucket.startedAt >= LOGIN_WINDOW_MS) {
       bucket = { startedAt: now, count: 0 };

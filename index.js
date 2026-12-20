@@ -69,6 +69,7 @@ const serverSettings = require('./features/serverSettings');
 const ratings = require('./features/ratings');
 const watched = require('./features/watched');
 const welcome = require('./features/welcome');
+const presence = require('./features/presence');
 const communityStats = require('./features/communityStats');
 
 const POLL_INTERVAL_MS = (parseInt(process.env.POLL_MINUTES, 10) || 3) * 60 * 1000;
@@ -348,6 +349,7 @@ client.once(Events.ClientReady, async () => {
   const data = await loadData();
   isPaused = data.botPaused;
   if (isPaused) console.log('Polling starting in PAUSED state (resume from the dashboard to enable it).');
+  presence.start(client); // status = days until the weekly recap
   pollAllGuilds();
   setInterval(pollAllGuilds, POLL_INTERVAL_MS);
   notifyRelaunch();
@@ -495,7 +497,20 @@ client.on(Events.GuildCreate, async (guild) => {
 /* ---------------------------------------------------------------------------
  * Interaction router
  * ------------------------------------------------------------------------- */
-client.on(Events.InteractionCreate, (interaction) => dispatchInteraction(interaction));
+// Logs any command/button that takes over 3 seconds, so slow ones show up in
+// the Render logs with their name (it only measures — nothing else changes).
+client.on(Events.InteractionCreate, async (interaction) => {
+  const started = Date.now();
+  try {
+    await dispatchInteraction(interaction);
+  } finally {
+    const ms = Date.now() - started;
+    if (ms > 3000) {
+      const what = interaction.commandName ? `/${interaction.commandName}` : interaction.customId || interaction.type;
+      console.warn(`[slow] ${what} took ${(ms / 1000).toFixed(1)}s`);
+    }
+  }
+});
 
 async function dispatchInteraction(interaction) {
   try {

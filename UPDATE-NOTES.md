@@ -5,7 +5,10 @@ Restore point: `main` before this branch (`update/tags-and-post-polish`).
 - **Activity post:** the Rate button is gone (Like · Review · Save · More info). The caption reads naturally — "Watched an episode of", "Watched 3 episodes of", "Finished watching", "Paused watching"… — with the title on the next line, then the season, then the **progress bar right under the title**.
 - **Status:** now sits above the card (in the message text, under the quiet ping). Nobody has a status set → a random "anime lore" line from a list of 16. Hiding "My profile status" in /settings still hides it.
 - **Author line:** `name 🔥 streak` only — the `| @discordname` is gone (the ping stays).
-- **Under the cover:** "AniList" removed. Line 1 = badges + their profile tags, line 2 = what AniTracker users did with the show (`👥 watching · watched · ✍️ reviews · ❤️ likes · ⭐ rating`, counts only, private profiles / hidden stats left out), line 3 = `Posted` followed by Discord's own date.
+- **Under the cover:** "AniList" removed. One line: badges + profile tags | what AniTracker users did with the show (`👥 watching · watched · ✍️ reviews · ❤️ likes · ⭐ rating`, counts only, private profiles / hidden stats left out), with Discord's own date at the end.
+- **Status** is shown in quotes; plain "watched an episode" captions lead with ▶️ on the left.
+- **Bot status:** counts down the days to the weekly recap (Mondays, Toronto time); on Monday it says "🎉 Weekly Recap is here!".
+- **Diagnostics:** slow commands (>3s) and slow AniList calls (>3s, with rate-limit wait split out) are logged as `[slow]` / `[anilist]`.
 - **Profile tags:** /settings → 🏷️ Profile tags. 75 tags in 5 categories (+ an Exclusive category that stays hidden until someone is handed one). Each tag has a rule, so they are earned; earned tags stay earned. Pick up to 5, browse by category, or 🔎 search. Picks show as chips on /profile and as text under posts. Rules live in `features/profileTags.js` (one line per tag). New exclusive tags: add to `SPECIAL` and call `grant()`.
 - **Stats:** AniTracker now also counts late-night (midnight–5am) and rewatched episodes for the 3AM Watcher / Rewatch Addict tags (only counts from now on).
 - **New server tutorial:** a short 3-step welcome (set channel → /track → /settings). Goes to the system channel, or the first channel the bot can write in.

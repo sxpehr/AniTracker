@@ -108,6 +108,15 @@ function fluentCaption(activity) {
   return capitalize(s) || 'Updated';
 }
 
+// Plain "watched an episode" updates lead with ▶️ on the left; every other
+// kind (finished, dropped, paused, plans…) keeps its emoji on the right.
+function captionLine(activity) {
+  const s = (activity.status || '').toLowerCase();
+  const text = fluentCaption(activity);
+  const plainWatch = activity.media?.type !== 'MANGA' && s.includes('watch') && !/rewatch|complet|drop|paus|plan/.test(s);
+  return plainWatch ? `▶️ ${text}` : `${text} ${statusEmoji(activity.status)}`;
+}
+
 function lastNumber(progress) {
   const nums = String(progress || '')
     .split('-')
@@ -187,19 +196,17 @@ function stripMarkup(text) {
 /**
  * Classic activity post (an embed), with the newer details folded in.
  *
- *   `💬 losing to my backlog`                      ← profile status (message text, above the card)
+ *   💬 “losing to my backlog”                      ← profile status (message text, above the card)
  *  ┌──────────────────────────────────────────────┐
  *  │ (avatar) Sep 🔥 5                             │  author line, links to AniList
- *  │ Watched an episode of ▶️                      │
+ *  │ ▶️ Watched an episode of                      │
  *  │ # Title                                       │
  *  │ -# Season 2                                   │
  *  │ ▰▰▰▰▰▰▰▱▱▱▱▱  7 / 12 · 58% · ep 8 in 3 days  │  progress, right under the title
  *  │ ⭐ 8.4/10 • ❤️ #12 • 🔞 • 🏷️ tags              │
  *  │ short synopsis…                               │
  *  │ [ big cover ]                                 │  full style (thumbnail otherwise)
- *  │ Binge Watcher · Isekai Addict                 │  their profile tags
- *  │ 👥 4 watching · 12 watched · ✍️ 2 reviews …   │  what AniTracker users did with it
- *  │ Posted • today at 4:12                        │  Discord adds the date after "Posted"
+ *  │ Binge Watcher | AniTracker · 👥 4 watching … • Today at 4:12 │  tags | community, one line; Discord adds the date
  *  └──────────────────────────────────────────────┘
  *  [🤍 Like] [✍️ Review] [🗂️ Save] [📊 More info]
  *
@@ -244,20 +251,19 @@ function buildActivityPost(o) {
   // Profile status sits ABOVE the card, in the message text (an embed can't
   // put anything above its own author line). No status set → a random
   // "anime lore" line instead, as long as they haven't hidden statuses.
-  const custom = look?.profile?.tagline ? ui.clip(String(look.profile.tagline).replace(/\s+/g, ' ').replace(/`/g, 'ˋ'), 90) : null;
+  const custom = look?.profile?.tagline ? ui.clip(String(look.profile.tagline).replace(/\s+/g, ' ').trim(), 90) : null;
   const statusText = show.has('status') ? custom || randomFallbackStatus() : null;
-  const bubble = statusText ? `\`💬 ${statusText}\`` : null;
+  const bubble = statusText ? `💬 *“${statusText.replace(/[\\*_~`|]/g, '\\$&')}”*` : null;
 
-  // Under the cover: profile tags / badges, what the community did with the
-  // show, then the date ("Posted" is the label Discord's timestamp follows).
+  // Under the cover, all on ONE line: badges + profile tags | what AniTracker
+  // users did with the show. Discord adds "• Today at 9:33 PM" at the end.
   const badges = ownerId ? social.badgesFor(ownerId).map((b) => b.label) : [];
   const tagNames = require('./profileTags').namesOf(look);
-  const footerLines = [];
+  const footerParts = [];
   const identity = [...badges, ...tagNames].join(' · ');
-  if (identity) footerLines.push(identity);
-  if (o.communityLine) footerLines.push(o.communityLine);
-  if (activity.createdAt) footerLines.push('Posted');
-  const footerText = footerLines.join('\n');
+  if (identity) footerParts.push(identity);
+  if (o.communityLine) footerParts.push(o.communityLine);
+  const footerText = footerParts.join('  |  ');
   const setFooter = () => {
     if (footerText) embed.setFooter({ text: ui.clip(footerText, 2000) });
   };
@@ -273,7 +279,7 @@ function buildActivityPost(o) {
     // along as an attachment instead of sitting inside the card.
     const spoilerCover = mature && cfg.mature === 'blur';
     const hideCover = mature && cfg.mature === 'hide';
-    const caption = `${fluentCaption(activity)} ${statusEmoji(activity.status)}`;
+    const caption = captionLine(activity);
     const heading = style === 'minimal' ? '##' : '#';
     const title = `${heading} [${ui.esc(ui.clip(si.rootTitle || 'Unknown title', 90))}](${si.rootSiteUrl || m.siteUrl})`;
     const parts = [`${caption}\n${title}`];

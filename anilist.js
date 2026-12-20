@@ -32,13 +32,18 @@ async function anilistQuery(query, variables, { token, retryOn429 = true } = {})
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
 
+  const t0 = Date.now();
   await waitForGate();
+  const waited = Date.now() - t0;
   const res = await fetchWithTimeout(ANILIST_API, {
     method: 'POST',
     headers,
     body: JSON.stringify({ query, variables }),
   });
   noteRateLimit(res);
+  // Diagnostics only: shows whether slowness is AniList itself or our own rate-limit wait.
+  const total = Date.now() - t0;
+  if (total > 3000) console.warn(`[anilist] slow request: ${(total / 1000).toFixed(1)}s (${(waited / 1000).toFixed(1)}s of it waiting on the rate limit, status ${res.status})`);
 
   // Rate limited: AniList says how long to wait. Wait once (capped) and retry.
   if (res.status === 429 && retryOn429) {

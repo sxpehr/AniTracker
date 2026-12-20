@@ -184,6 +184,76 @@ async function getProfileSnapshot(anilistId) {
   });
 }
 
+// Taste & habit counts for profile tags: how many entries in their list carry
+// each genre / tag / studio / release year, manga formats, and favourite
+// characters. One request, cached for 10 minutes. Returns null if AniList
+// can't answer (tags then just stay locked until it can).
+const tasteCache = cached('tasteProfile', 10 * 60 * 1000, 300);
+async function getTasteProfile(anilistId) {
+  return tasteCache(Number(anilistId), async () => {
+    const data = await anilistQuery(
+      `query ($id: Int) {
+        User(id: $id) {
+          statistics {
+            anime {
+              genres(limit: 40, sort: COUNT_DESC) { genre count }
+              tags(limit: 100, sort: COUNT_DESC) { tag { name } count }
+              studios(limit: 60, sort: COUNT_DESC) { studio { name } count }
+              releaseYears(limit: 60, sort: COUNT_DESC) { releaseYear count }
+            }
+            manga {
+              count
+              formats { format count }
+              countries { country count }
+            }
+          }
+          favourites {
+            characters(perPage: 25) { pageInfo { total } nodes { gender } }
+            anime(perPage: 25) { nodes { title { romaji english } } }
+            studios(perPage: 25) { pageInfo { total } }
+          }
+        }
+      }`,
+      { id: Number(anilistId) }
+    );
+    const u = data?.data?.User;
+    if (!u) return null;
+    const a = u.statistics?.anime || {};
+    const mg = u.statistics?.manga || {};
+    const toMap = (list, key, sub) => {
+      const m = new Map();
+      for (const row of list || []) {
+        const name = sub ? row[sub]?.name : row[key];
+        if (name) m.set(String(name).toLowerCase(), row.count || 0);
+      }
+      return m;
+    };
+    const years = (a.releaseYears || []).map((y) => ({ year: y.releaseYear, count: y.count || 0 }));
+    const sumBefore = (y) => years.filter((r) => r.year && r.year < y).reduce((n, r) => n + r.count, 0);
+    const chars = u.favourites?.characters?.nodes || [];
+    const format = (f) => (mg.formats || []).find((x) => x.format === f)?.count || 0;
+    const country = (c) => (mg.countries || []).find((x) => x.country === c)?.count || 0;
+    return {
+      genres: toMap(a.genres, 'genre'),
+      tags: toMap(a.tags, null, 'tag'),
+      studios: toMap(a.studios, null, 'studio'),
+      studioCount: (a.studios || []).length,
+      decades: new Set(years.filter((r) => r.year && r.count).map((r) => Math.floor(r.year / 10))).size,
+      before2000: sumBefore(2000),
+      before2005: sumBefore(2005),
+      before2010: sumBefore(2010),
+      mangaEntries: mg.count || 0,
+      novels: format('NOVEL'),
+      manhwa: country('KR'),
+      charsFemale: chars.filter((c) => (c.gender || '').toLowerCase() === 'female').length,
+      charsMale: chars.filter((c) => (c.gender || '').toLowerCase() === 'male').length,
+      charsTotal: u.favourites?.characters?.pageInfo?.total ?? chars.length,
+      favStudios: u.favourites?.studios?.pageInfo?.total || 0,
+      favTitles: (u.favourites?.anime?.nodes || []).map((n) => `${n.title?.english || ''} ${n.title?.romaji || ''}`.trim()).filter(Boolean),
+    };
+  });
+}
+
 // Anime completed between two dates (FuzzyDateInt = YYYYMMDD), with scores.
 const completedCache = cached('completed', 10 * 60 * 1000, 300);
 async function getCompletedBetween(anilistId, fromInt, toInt) {
@@ -285,6 +355,7 @@ module.exports = {
   getMediaLite,
   getMediaBatch,
   getProfileSnapshot,
+  getTasteProfile,
   getCompletedBetween,
   getOpenings,
   getTrending,

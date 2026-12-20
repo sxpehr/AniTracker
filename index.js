@@ -68,6 +68,8 @@ const nudge = require('./features/nudge');
 const serverSettings = require('./features/serverSettings');
 const ratings = require('./features/ratings');
 const watched = require('./features/watched');
+const welcome = require('./features/welcome');
+const communityStats = require('./features/communityStats');
 
 const POLL_INTERVAL_MS = (parseInt(process.env.POLL_MINUTES, 10) || 3) * 60 * 1000;
 const ANIME_ROLE_NAME = 'anime'; // server role (case-insensitive) pinged on relaunch
@@ -478,24 +480,13 @@ async function notifyRelaunch() {
 client.on(Events.GuildCreate, async (guild) => {
   try {
     console.log(`Joined server: ${guild.name} (${guild.id})`);
-    const channel = guild.systemChannel;
-    if (!channel || missingChannelPerms(channel).length) return;
-    const payload = ui.notice({
-      label: '✦ AniTracker',
-      title: 'Thanks for adding AniTracker!',
-      thumbnail: client.user.displayAvatarURL({ size: 256, extension: 'png' }),
-      body: [
-        'I post AniList activity — episodes watched, chapters read, status changes — right here, plus weekly & monthly server recaps.',
-        '',
-        '**Quick start**',
-        '`/serversettings` — admins: pick the channel, recaps, leaderboards and more',
-        '`/track username:<AniList name>` — start posting someone’s activity',
-        '`/signin` — link your own AniList (you’ll be tracked here automatically)',
-        '`/profile` · `/settings` — your own customizable anime profile',
-        '`/help` — everything else',
-      ].join('\n'),
-    });
-    await channel.send(payload);
+    // Three-step tutorial: system channel if I can post there, else the first channel I can write in.
+    const channel = welcome.pickChannel(guild, (c) => missingChannelPerms(c).length === 0);
+    if (!channel) {
+      console.warn(`No channel to welcome ${guild.name} in (no permission anywhere).`);
+      return;
+    }
+    await channel.send(welcome.welcomePayload(client));
   } catch (e) {
     console.error('Failed to send welcome message:', e.message);
   }
@@ -1691,10 +1682,8 @@ async function handleMoreInfoButton(interaction, mediaId) {
  * Activity post building (layout lives in features/activityPost.js)
  * ------------------------------------------------------------------------- */
 function postRow(rootId, infoMediaId, likeCount = 0) {
-  return activityPost.postButtons(rootId, infoMediaId, { likeCount, rateLabel: POST_RATE_BUTTON });
+  return activityPost.postButtons(rootId, infoMediaId, { likeCount });
 }
-// The ⭐ Rate button on posts (part of the ratings feature).
-const POST_RATE_BUTTON = true;
 
 function getPopularityRank(rankings) {
   if (!rankings) return null;
@@ -1764,11 +1753,11 @@ async function coverColor(media) {
 
 async function buildPostPayload({ username, avatarUrl = null, activity, seasonInfo, look, ownerId, mentionId, streak, cfg, guildId = null, likeCount = 0, preview = false, discordId = null }) {
   const color = activity.media ? await coverColor(activity.media).catch(() => DEFAULT_COLOR) : DEFAULT_COLOR;
-  const extra = postExtras ? await postExtras({ activity, seasonInfo, cfg, guildId }).catch(() => ({})) : {};
-  // Their Discord @handle for the author line.
-  const who = discordId || ownerId || mentionId;
-  const discordUser = who ? client.users.cache.get(who) || (await client.users.fetch(who).catch(() => null)) : null;
-  const { spoilerUrl, ...payload } = activityPost.buildActivityPost({ username, avatarUrl, activity, streak, seasonInfo, look, ownerId, mentionId, color, cfg, likeCount, preview, rateLabel: POST_RATE_BUTTON, discordName: discordUser?.username || null, ...extra });
+  const communityLine = await communityLineFor(activity, seasonInfo).catch((e) => {
+    console.warn('Community stats failed:', e.message);
+    return '';
+  });
+  const { spoilerUrl, ...payload } = activityPost.buildActivityPost({ username, avatarUrl, activity, streak, seasonInfo, look, ownerId, mentionId, color, cfg, likeCount, preview, communityLine });
   // 18+ cover as a Discord spoiler (click to reveal), attached to the message.
   if (spoilerUrl) {
     try {
@@ -1783,8 +1772,18 @@ async function buildPostPayload({ username, avatarUrl = null, activity, seasonIn
   }
   return payload;
 }
-// Extra post details: the server's community rating ("👥 8.3 here (4)").
-const postExtras = (args) => ratings.postExtras(args);
+// What AniTracker users did with this show (watching / watched / reviews /
+// likes / rating) for the line under the cover. Counts every season.
+async function communityLineFor(activity, seasonInfo) {
+  if (activity?.__typename !== 'ListActivity' || !activity.media) return '';
+  const rootId = seasonInfo?.rootId || activity.media.id;
+  const ids = new Set([activity.media.id, rootId]);
+  if (activity.media.type === 'ANIME') {
+    for (const id of await getFranchiseSeasonIds(rootId).catch(() => [])) ids.add(id);
+  }
+  const [core, soc, st] = await Promise.all([loadData(), loadSocial(), loadStats()]);
+  return communityStats.lineFor({ core, soc, st, ids, rootId });
+}
 
 /* ---------------------------------------------------------------------------
  * Poller

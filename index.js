@@ -31,6 +31,7 @@ const {
   getUserByName,
   getRecentActivities,
   getRecentFeed,
+  runBackground,
   getMediaTags,
   getMediaById,
   getUserFavorites,
@@ -1814,7 +1815,7 @@ async function pollAllGuilds() {
   pollRunning = true;
   const started = Date.now();
   try {
-    await pollOnce();
+    await runBackground(pollOnce); // background: leaves AniList headroom for commands
   } catch (e) {
     console.error('Poll failed:', e.stack || e.message);
   } finally {

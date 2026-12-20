@@ -15,9 +15,41 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_M
 // before this, a big poll burned the budget early and the accounts polled
 // last kept failing every single poll.
 let gateUntil = 0;
+
+// Background work (the poll loop, scheduled recaps) is marked with
+// runBackground(). Those requests leave some of AniList's allowance unused
+// and go out a little apart, so a person pressing a button or running a
+// command never ends up queued behind a poll that spent the whole budget.
+// Requests made outside runBackground() (commands, buttons) skip all of this.
+const { AsyncLocalStorage } = require('node:async_hooks');
+const backgroundScope = new AsyncLocalStorage();
+const runBackground = (fn) => backgroundScope.run({ background: true }, fn);
+const isBackground = () => Boolean(backgroundScope.getStore()?.background);
+
+const BG_RESERVE = 8; // requests per window kept free for people
+const BG_GAP_MS = 700; // minimum spacing between background requests
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let lastRemaining = null;
+let lastResetMs = 0;
+let lastBackgroundAt = 0;
+
+async function waitForBackground() {
+  await waitForGate();
+  // Nearly out for this window? Let it reset first (never more than a minute).
+  if (lastRemaining !== null && lastRemaining <= BG_RESERVE && lastResetMs > Date.now()) {
+    await sleep(Math.min(lastResetMs - Date.now() + 250, 60000));
+    lastRemaining = null;
+  }
+  const gap = lastBackgroundAt + BG_GAP_MS - Date.now();
+  if (gap > 0) await sleep(gap);
+  lastBackgroundAt = Date.now();
+}
+
 function noteRateLimit(res) {
   const remaining = parseInt(res.headers.get('x-ratelimit-remaining'), 10);
   const reset = parseInt(res.headers.get('x-ratelimit-reset'), 10); // unix seconds
+  lastRemaining = Number.isFinite(remaining) ? remaining : null;
+  lastResetMs = Number.isFinite(reset) ? reset * 1000 : 0;
   if (Number.isFinite(remaining) && remaining <= 2) {
     const until = Number.isFinite(reset) ? reset * 1000 + 250 : Date.now() + 20000;
     gateUntil = Math.max(gateUntil, Math.min(until, Date.now() + 60000));
@@ -33,7 +65,7 @@ async function anilistQuery(query, variables, { token, retryOn429 = true } = {})
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const t0 = Date.now();
-  await waitForGate();
+  await (isBackground() ? waitForBackground() : waitForGate());
   const waited = Date.now() - t0;
   const res = await fetchWithTimeout(ANILIST_API, {
     method: 'POST',
@@ -380,6 +412,7 @@ async function getViewer(token) {
 
 module.exports = {
   anilistQuery,
+  runBackground,
   getUserByName,
   getRecentActivities,
   getRecentFeed,

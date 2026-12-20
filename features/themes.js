@@ -189,42 +189,94 @@ async function paintFeaturedBanner(imageUrl, bg, accent) {
 // Downloads an image a user pointed us at. Only public https hosts, with a
 // size cap and timeout, so a banner link can't be used to poke at internal
 // addresses or exhaust memory.
-const MAX_DOWNLOAD = 15 * 1024 * 1024;
+const MAX_DOWNLOAD = 8 * 1024 * 1024;
+const MAX_IMAGE_REDIRECTS = 3;
+
 function isPrivateIp(ip) {
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split('.').map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+    return (
+      a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 0 || b === 168)) ||
+      (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+      (a === 203 && b === 0)
+    );
   }
-  const v = ip.toLowerCase();
-  return v === '::1' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80') || v.startsWith('::ffff:127.') || v.startsWith('::ffff:10.') || v.startsWith('::ffff:192.168.');
+  if (!net.isIPv6(ip)) return true;
+  const v = ip.toLowerCase().split('%')[0];
+  // Permit only globally-routable IPv6 unicast (2000::/3). This also
+  // excludes loopback, link-local, ULA, multicast and IPv4-mapped ranges.
+  const first = parseInt(v.split(':')[0] || '0', 16);
+  return !(first >= 0x2000 && first <= 0x3fff);
+}
+
+async function validatePublicImageUrl(value) {
+  const u = new URL(value);
+  if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) {
+    throw new Error('only public HTTPS image URLs on port 443 are allowed');
+  }
+  const host = u.hostname.toLowerCase().replace(/\\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test')) {
+    throw new Error('blocked host');
+  }
+  const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true, verbatim: true });
+  if (!addrs.length || addrs.some((x) => isPrivateIp(x.address))) throw new Error('blocked address');
+  return u;
 }
 
 async function fetchUserImage(url) {
-  const u = new URL(url);
-  if (u.protocol !== 'https:') throw new Error('https only');
-  const host = u.hostname;
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('blocked host');
-  const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true });
-  if (addrs.some((x) => isPrivateIp(x.address))) throw new Error('blocked address');
-  const res = await fetch(url, { signal: AbortSignal.timeout(12000), redirect: 'follow', headers: { 'User-Agent': 'AniTrackerBot/1.0', Accept: 'image/*' } });
-  if (!res.ok) throw new Error(`image ${res.status}`);
-  const type = res.headers.get('content-type') || '';
-  if (!/^image\//i.test(type)) throw new Error(`not an image (${type || 'unknown'})`);
-  if (Number(res.headers.get('content-length') || 0) > MAX_DOWNLOAD) throw new Error('image too large');
-  const reader = res.body.getReader();
-  const chunks = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > MAX_DOWNLOAD) {
-      reader.cancel().catch(() => {});
+  let current = await validatePublicImageUrl(url);
+  for (let redirects = 0; redirects <= MAX_IMAGE_REDIRECTS; redirects++) {
+    const res = await fetch(current, {
+      signal: AbortSignal.timeout(12000),
+      redirect: 'manual',
+      headers: { 'User-Agent': 'AniTrackerBot/1.0', Accept: 'image/*' },
+    });
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const location = res.headers.get('location');
+      if (!location || redirects === MAX_IMAGE_REDIRECTS) throw new Error('too many or invalid image redirects');
+      await res.body?.cancel().catch(() => {});
+      current = await validatePublicImageUrl(new URL(location, current).toString());
+      continue;
+    }
+
+    if (!res.ok) throw new Error(`image ${res.status}`);
+    const type = res.headers.get('content-type') || '';
+    if (!/^image\\/(?:png|jpeg|gif|webp|avif)(?:\\s*;|$)/i.test(type)) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error('unsupported image type');
+    }
+    const length = Number(res.headers.get('content-length') || 0);
+    if (length > MAX_DOWNLOAD) {
+      await res.body?.cancel().catch(() => {});
       throw new Error('image too large');
     }
-    chunks.push(value);
+    if (!res.body) throw new Error('empty image response');
+    const reader = res.body.getReader();
+    const chunks = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_DOWNLOAD) {
+          await reader.cancel().catch(() => {});
+          throw new Error('image too large');
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, size);
   }
-  return Buffer.concat(chunks.map((c) => Buffer.from(c)));
+  throw new Error('too many image redirects');
 }
 
 async function fetchBuffer(url, timeout = 8000) {

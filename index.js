@@ -409,6 +409,32 @@ function prettyPerm(name) {
   return name.replace(/([a-z])([A-Z])/g, '$1 $2');
 }
 
+// Can't post anywhere? Tell the server owner once, by DM, exactly what's
+// missing and how to fix it (the bot can't speak in the server itself).
+// Best-effort: owners with DMs closed are simply skipped.
+async function dmOwnerMissingPerms(guild, where, missing) {
+  try {
+    const owner = await guild.fetchOwner();
+    const list = missing.map(prettyPerm).join(', ');
+    await owner.send({
+      content: [
+        `👋 Hi! I'm **AniTracker**, and I'm in **${guild.name}** — but I can't post ${where}.`,
+        `I'm missing these permissions: **${list}**.`,
+        '',
+        '**To fix it:** Server Settings → Roles → **AniTracker** → turn those permissions on.',
+        'If that role already has them, check the channel itself: channel settings → Permissions → **AniTracker**.',
+        '',
+        'Once that\'s done, run `/setchannel` in the channel you want updates in. Nothing else to do!',
+      ].join('\n'),
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  } catch (e) {
+    console.warn(`Couldn't DM the owner of ${guild.name} about missing permissions: ${e.message}`);
+    return false;
+  }
+}
+
 // Replies (or edits a deferred reply) without ever throwing — an expired
 // interaction must not be able to crash anything.
 async function respond(interaction, payload) {
@@ -499,6 +525,7 @@ client.on(Events.GuildCreate, async (guild) => {
     const channel = welcome.pickChannel(guild, (c) => missingChannelPerms(c).length === 0);
     if (!channel) {
       console.warn(`No channel to welcome ${guild.name} in (no permission anywhere).`);
+      await dmOwnerMissingPerms(guild, 'in any channel', REQUIRED_CHANNEL_PERMS.map(([name]) => name));
       return;
     }
     await channel.send(welcome.welcomePayload(client));
@@ -1929,6 +1956,13 @@ async function pollOnce() {
       if (!warnedChannels.has(channel.id)) {
         warnedChannels.add(channel.id);
         console.warn(`Can't post in #${channel.name} (${guildId}) — missing ${missing.join(', ')}. Skipping until fixed.`);
+      }
+      // DM the owner about it, at most once a week per server (saved, so restarts don't repeat it).
+      if (!guildData.permNoticeAt || Date.now() - guildData.permNoticeAt > 7 * 86400000) {
+        guildData.permNoticeAt = Date.now();
+        changed = true;
+        const guild = client.guilds.cache.get(guildId);
+        if (guild) await dmOwnerMissingPerms(guild, `in #${channel.name}`, missing);
       }
       continue;
     }

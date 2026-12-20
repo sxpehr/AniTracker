@@ -215,6 +215,7 @@ function isPrivateIp(ip) {
 }
 
 async function validatePublicImageUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) throw new Error('invalid image URL');
   const u = new URL(value);
   if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) {
     throw new Error('only public HTTPS image URLs on port 443 are allowed');
@@ -546,6 +547,8 @@ let cacheBytes = 0;
 async function cachedBanner(key, paint) {
   if (bannerCache.has(key)) return bannerCache.get(key);
   if (inflight.has(key)) return inflight.get(key);
+  // Public image endpoints must not permit unlimited concurrent expensive renders.
+  if (inflight.size >= 20) throw new Error('image renderer is busy');
   const p = paint()
     .then((buf) => {
       bannerCache.set(key, buf);
@@ -659,6 +662,15 @@ function diskPut(key, out) {
     fs.mkdirSync(DISK_DIR, { recursive: true });
     const h = crypto.createHash('sha1').update(key).digest('hex');
     fs.writeFileSync(path.join(DISK_DIR, `${h}.${out.type}`), out.buf);
+    // Bound persistent cache growth from arbitrary public header URLs/IDs.
+    const files = fs.readdirSync(DISK_DIR)
+      .map((name) => {
+        const file = path.join(DISK_DIR, name);
+        try { return { file, mtime: fs.statSync(file).mtimeMs }; } catch { return null; }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const stale of files.slice(200)) fs.unlinkSync(stale.file);
   } catch {
     /* ignore */
   }

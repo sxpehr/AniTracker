@@ -13,27 +13,6 @@ const { paletteFor } = require('./themes');
  * colour, and which details show.
  * ------------------------------------------------------------------------- */
 
-// Shown above the card when someone hasn't set a profile status.
-const FALLBACK_STATUSES = [
-  'Status? That’s not canon.',
-  'No status in this episode.',
-  'Their lore hasn’t been revealed.',
-  'Backstory coming in episode 12.',
-  'Status hasn’t been animated yet.',
-  'The author forgot to give them a status.',
-  'Their status is still in production.',
-  'Status hidden behind plot armor.',
-  'No status, just filler arc energy.',
-  'Even the narrator doesn’t know their status.',
-  'Status: To be continued…',
-  'Their status got cut from the adaptation.',
-  'No status. The lore is classified.',
-  'The status hasn’t made its debut yet.',
-  'Status DLC not released.',
-  'No status, character development pending.',
-];
-const randomFallbackStatus = () => FALLBACK_STATUSES[Math.floor(Math.random() * FALLBACK_STATUSES.length)];
-
 const NEW_FIELDS = ['progress', 'status']; // added after people had saved settings
 
 function statusEmoji(status) {
@@ -278,16 +257,17 @@ function buildActivityPost(o) {
   if (ui.isHttpUrl(o.avatarUrl)) author.iconURL = o.avatarUrl;
   embed.setAuthor(author);
 
-  // Kept separate from the author row, at the top of the embed description.
-  // Discord renders -# as small text, matching the footer's compact feel.
-  const custom = look?.profile?.tagline ? ui.clip(String(look.profile.tagline).replace(/\s+/g, ' ').trim(), 90) : null;
-  const statusText = show.has('status') ? custom || randomFallbackStatus() : null;
-  const statusLine = statusText ? `-# ${ui.esc(statusText)}` : null;
+  // Keep a user's own status compact in the footer. Don't invent a fallback
+  // status when they haven't set one.
+  const custom = look?.profile?.tagline ? ui.clip(String(look.profile.tagline).replace(/\s+/g, ' ').trim(), 60) : null;
+  const statusText = show.has('status') ? custom : null;
+  const statusFooter = statusText ? `💬 “${statusText}”` : null;
 
-  // Keep the footer short: identity labels and the compact community summary.
+  // Keep the footer short: status, identity labels and community counts.
   const badges = ownerId ? social.badgesFor(ownerId).map((b) => b.label) : [];
   const tagNames = require('./profileTags').namesOf(look);
   const footerParts = [];
+  if (statusFooter) footerParts.push(statusFooter);
   const identity = [...badges, ...tagNames].join(' · ');
   if (identity) footerParts.push(identity);
   if (o.communityLine) footerParts.push(o.communityLine);
@@ -310,7 +290,7 @@ function buildActivityPost(o) {
     const caption = captionLine(activity);
     const heading = style === 'minimal' ? '##' : '#';
     const title = `${heading} [${ui.esc(ui.clip(si.rootTitle || 'Unknown title', 90))}](${si.rootSiteUrl || m.siteUrl})`;
-    const parts = [statusLine, `${caption}\n${title}`].filter(Boolean);
+    const parts = [`${caption}\n${title}`];
 
     // Right under the title: which season, then how far through it they are.
     const under = [];

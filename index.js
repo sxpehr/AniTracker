@@ -51,6 +51,7 @@ const ui = require('./features/ui');
 const social = require('./features/social');
 const statsEngine = require('./features/statsEngine');
 const globalWatchStats = require('./features/globalWatchStats');
+const noticeCooldown = require('./features/noticeCooldown');
 const { paletteFor, buildBannerRouter } = require('./features/themes');
 const socialCommands = require('./features/commandsSocial');
 const profileFeature = require('./features/profile');
@@ -417,10 +418,9 @@ function prettyPerm(name) {
 async function dmOwnerMissingPerms(guild, where, missing, guildData = null) {
   const data = guildData ? null : await loadData();
   const record = guildData || ensureGuildData(data, guild.id);
-  if (record.permNoticeAt && Date.now() - record.permNoticeAt < 7 * 86400000) return false;
   // Persist the attempt before any network call. This prevents welcome and
   // polling paths (or a failed DM) from retrying on every poll/restart.
-  record.permNoticeAt = Date.now();
+  if (!noticeCooldown.claim(record)) return false;
   if (!guildData) await saveData();
   try {
     const owner = await guild.fetchOwner();

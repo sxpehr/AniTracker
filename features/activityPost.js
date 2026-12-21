@@ -312,10 +312,10 @@ function buildActivityPost(o) {
       const tags = show.has('genres') ? pickTags(m.tags, m.genres, 3) : [];
       if (tags.length) info.push(`🏷️ ${tags.map((t) => `[${ui.esc(t)}](${searchUrl(t)})`).join(', ')}`);
       if (info.length) parts.push(info.join('  •  '));
-      if (show.has('description')) {
-        const syn = ui.clip(stripDescription(m.description), style === 'compact' ? 100 : 160);
-        if (syn) parts.push(ui.softEsc(syn));
-      }
+      // Keep the anime synopsis visible in activity posts. Older posts
+      // included it by default; don't let a stale per-user field setting hide it.
+      const syn = ui.clip(stripDescription(m.description), style === 'compact' ? 100 : 160);
+      if (syn) parts.push(ui.softEsc(syn));
     }
     embed.setDescription(ui.clip(parts.join('\n\n'), 4000));
 

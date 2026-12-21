@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const watches = require('../features/globalWatchStats');
 const tags = require('../features/tags');
 const statsEngine = require('../features/statsEngine');
+const noticeCooldown = require('../features/noticeCooldown');
 
 test('global activity cursor counts an event once across guild copies', () => {
   const core = { guilds: {
@@ -50,4 +51,13 @@ test('per-account anime episode statistics ignore a repeated activity ID', () =>
   assert.equal(statsEngine.record(state, 42, [activity], 'UTC'), 1);
   assert.equal(statsEngine.record(state, 42, [activity], 'UTC'), 0);
   assert.equal(state.users['42'].months[Object.keys(state.users['42'].months)[0]].a['77'], 2);
+});
+
+test('failed permission notice attempts still enter the seven-day cooldown', () => {
+  const record = {};
+  const now = 1_800_000_000_000;
+  assert.equal(noticeCooldown.claim(record, now), true);
+  // Delivery may fail after claim; retrying immediately is still suppressed.
+  assert.equal(noticeCooldown.claim(record, now + 1000), false);
+  assert.equal(noticeCooldown.claim(record, now + noticeCooldown.COOLDOWN_MS), true);
 });

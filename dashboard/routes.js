@@ -192,8 +192,14 @@ function buildDashboardRouter(client, deps) {
     '/overview',
     wrap(async (req, res) => {
       const data = await loadData();
-      const guildIds = Object.keys(data.guilds);
-      const totalTrackedUsers = guildIds.reduce((sum, id) => sum + (data.guilds[id].users?.length || 0), 0);
+      // Count unique tracked AniList accounts in servers the bot is currently in.
+      // Stored data for servers the bot has left should not inflate this metric,
+      // and the same account tracked in several servers should count once.
+      const trackedAccounts = new Set();
+      for (const guild of client.guilds.cache.values()) {
+        for (const user of data.guilds[guild.id]?.users || []) trackedAccounts.add(String(user.id));
+      }
+      const totalTrackedUsers = trackedAccounts.size;
       const totalRecommendations = Object.values(data.globalRecommendations || {}).reduce((s, r) => s + (r.recommendedBy?.length || 0), 0);
 
       const feedback = await allFeedback();

@@ -1967,6 +1967,63 @@ async function pollOnce() {
   }
 
   // 3) Stats & streaks — recorded even when posting is off.
+  // Global All-Time Watches counts each observed ListActivity once per AniList
+  // account. The per-account high-water mark avoids cross-server duplicates
+  // without an ever-growing event ledger, and is independent of Discord sends.
+  data.watchStats ||= {};
+  data.watchStatLastActivityId ||= {};
+  data.watchStatEvents ||= {};
+  for (const [eventKey of Object.keys(data.watchStatEvents)) {
+    const split = eventKey.lastIndexOf(':');
+    if (split < 1) continue;
+    const accountId = eventKey.slice(0, split);
+    const activityId = Number(eventKey.slice(split + 1));
+    if (Number.isFinite(activityId)) data.watchStatLastActivityId[accountId] = Math.max(Number(data.watchStatLastActivityId[accountId]) || 0, activityId);
+  }
+  delete data.watchStatEvents;
+  // Existing per-server cursors represent activity already handled by the old
+  // post-based counter. Seed those cursors so this change only counts forward.
+  for (const guildData of Object.values(data.guilds)) {
+    for (const user of guildData.users || []) {
+      const id = String(user.id);
+      data.watchStatLastActivityId[id] = Math.max(Number(data.watchStatLastActivityId[id]) || 0, Number(user.lastActivityId) || 0);
+    }
+  }
+  let watchesChanged = false;
+  for (const [anilistId, f] of feeds) {
+    const id = String(anilistId);
+    const lastId = Number(data.watchStatLastActivityId[id]);
+    const activities = [...(f.activities || [])].sort((a, b) => a.id - b.id);
+    if (!Number.isFinite(lastId)) {
+      // First observation establishes a baseline instead of importing the
+      // recent-feed window as new historical watches.
+      data.watchStatLastActivityId[id] = Math.max(0, ...activities.map((a) => Number(a.id) || 0));
+      watchesChanged = true;
+      continue;
+    }
+    for (const activity of activities) {
+      if (activity.id <= lastId || activity.__typename !== 'ListActivity' || activity.media?.type !== 'ANIME') continue;
+      try {
+        const seasonInfo = await resolveSeasonInfo(activity.media.id, titleOf(activity.media), activity.media.siteUrl, activity.media.type);
+        const key = String(seasonInfo.rootId);
+        const entry = data.watchStats[key] || { title: seasonInfo.rootTitle, siteUrl: seasonInfo.rootSiteUrl, count: 0 };
+        entry.count = Math.max(0, Number(entry.count) || 0) + 1;
+        entry.title = seasonInfo.rootTitle;
+        entry.siteUrl = seasonInfo.rootSiteUrl;
+        entry.cover = activity.media.coverImage?.large || entry.cover || null;
+        data.watchStats[key] = entry;
+        watchesChanged = true;
+      } catch (e) {
+        console.warn(`Failed counting AniList activity ${activity.id} for ${id}:`, e.message);
+      }
+    }
+    const newestId = Math.max(lastId, ...activities.map((a) => Number(a.id) || 0));
+    if (newestId > lastId) {
+      data.watchStatLastActivityId[id] = newestId;
+      watchesChanged = true;
+    }
+  }
+  if (watchesChanged) coreChanged = true;
   let statsChanged = false;
   for (const [anilistId, f] of feeds) {
     try {
@@ -2078,23 +2135,6 @@ async function pollOnce() {
           const { accent, ...payload } = await buildPostPayload({ username: user.username, avatarUrl: user.avatar, activity, seasonInfo, look, ownerId, mentionId, streak, cfg, guildId, discordId: ownerId || user.addedBy || null });
           const sentMessage = await channel.send(payload);
           sentThisCheck++;
-          if (activity.__typename === 'ListActivity' && activity.media && seasonInfo) {
-            data.watchStats ||= {};
-            data.watchStatEvents ||= {};
-            const eventKey = String(user.id) + ':' + String(activity.id);
-            if (!data.watchStatEvents[eventKey]) {
-              const key = String(seasonInfo.rootId);
-              const entry = data.watchStats[key] || { title: seasonInfo.rootTitle, siteUrl: seasonInfo.rootSiteUrl, count: 0 };
-              entry.count = Math.max(0, Number(entry.count) || 0) + 1;
-              entry.title = seasonInfo.rootTitle;
-              entry.siteUrl = seasonInfo.rootSiteUrl;
-              entry.cover = activity.media.coverImage?.large || entry.cover || null;
-              data.watchStats[key] = entry;
-              data.watchStatEvents[eventKey] = Date.now();
-              const keys = Object.keys(data.watchStatEvents);
-              if (keys.length > 100000) for (const old of keys.slice(0, keys.length - 100000)) delete data.watchStatEvents[old];
-            }
-          }
           flood.remember(guildData.postKeys, user.id, [activity]);
 
           guildData.recentPosts[sentMessage.id] = {

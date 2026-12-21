@@ -238,8 +238,9 @@ function buildDashboardRouter(client, deps) {
     '/servers',
     wrap(async (req, res) => {
       const data = await loadData();
-      const guilds = await client.guilds.fetch().catch(() => client.guilds.cache);
-      const servers = guilds.map((guild) => {
+      // Use full gateway Guild objects here; fetch() may return lightweight
+      // OAuth2Guild records without channel managers.
+      const servers = client.guilds.cache.map((guild) => {
         const guildData = data.guilds[guild.id];
         const channel = guildData?.channelId ? guild.channels.cache.get(guildData.channelId) : null;
         return {

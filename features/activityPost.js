@@ -13,27 +13,6 @@ const { paletteFor } = require('./themes');
  * colour, and which details show.
  * ------------------------------------------------------------------------- */
 
-// Shown above the card when someone hasn't set a profile status.
-const FALLBACK_STATUSES = [
-  'Status? That’s not canon.',
-  'No status in this episode.',
-  'Their lore hasn’t been revealed.',
-  'Backstory coming in episode 12.',
-  'Status hasn’t been animated yet.',
-  'The author forgot to give them a status.',
-  'Their status is still in production.',
-  'Status hidden behind plot armor.',
-  'No status, just filler arc energy.',
-  'Even the narrator doesn’t know their status.',
-  'Status: To be continued…',
-  'Their status got cut from the adaptation.',
-  'No status. The lore is classified.',
-  'The status hasn’t made its debut yet.',
-  'Status DLC not released.',
-  'No status, character development pending.',
-];
-const randomFallbackStatus = () => FALLBACK_STATUSES[Math.floor(Math.random() * FALLBACK_STATUSES.length)];
-
 const NEW_FIELDS = ['progress', 'status']; // added after people had saved settings
 
 function statusEmoji(status) {

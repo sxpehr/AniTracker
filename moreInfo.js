@@ -146,7 +146,7 @@ function buildMoreInfo(media, extra = {}) {
   children.push(ui.text(facts.join('\n')));
 
   const tags = pickTags(media.tags, media.genres, 6, { minRank: 50 });
-  if (tags.length) children.push(ui.text(`🏷️ ${tags.map((t) => `[${ui.esc(t)}](https://anilist.co/search/anime?genres=${encodeURIComponent(t)})`).join(' ')}`));
+  if (tags.length) children.push(ui.text(`🏷️ ${tags.map((t) => `[${ui.esc(t)}](https://anilist.co/search/anime?search=${encodeURIComponent(t)})`).join(' ')}`));
 
   // Main cast: portraits side by side.
   const cast = (media.characters?.edges || []).filter((e) => e.node);

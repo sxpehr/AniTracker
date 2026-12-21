@@ -47,18 +47,10 @@ function lineFor({ core, soc, st, ids, rootId }) {
     else watched++;
   }
 
-  // reviews, likes, ratings
-  let reviews = 0;
+  // Keep likes from review reactions in the compact community count.
   let likes = 0;
-  const scores = new Map(); // userId -> score (a quick rating wins over a review's)
   for (const r of Object.values(soc.reviews || {})) {
-    if (!idSet.has(Number(r.mediaId))) continue;
-    reviews++;
-    likes += r.likes?.length || 0;
-    if (r.rating) scores.set(r.authorId, r.rating);
-  }
-  for (const [uid, byMedia] of Object.entries(soc.ratings || {})) {
-    for (const id of idSet) if (byMedia?.[id]?.s) scores.set(uid, byMedia[id].s);
+    if (idSet.has(Number(r.mediaId))) likes += r.likes?.length || 0;
   }
   for (const g of Object.values(core.guilds || {})) {
     for (const post of Object.values(g.recentPosts || {})) {
@@ -69,13 +61,8 @@ function lineFor({ core, soc, st, ids, rootId }) {
   const parts = [];
   if (watching) parts.push(`👥 ${watching} watching`);
   if (watched) parts.push(`${watched} watched`);
-  if (reviews) parts.push(`✍️ ${plural(reviews, 'review')}`);
   if (likes) parts.push(`❤️ ${plural(likes, 'like')}`);
-  if (scores.size) {
-    const avg = [...scores.values()].reduce((a, b) => a + b, 0) / scores.size;
-    parts.push(`⭐ ${avg.toFixed(1)} (${scores.size})`);
-  }
-  return parts.length ? `AniTracker · ${parts.join(' · ')}` : '';
+  return parts.length ? parts.join(' · ') : '';
 }
 
 module.exports = { lineFor };

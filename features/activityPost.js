@@ -278,19 +278,16 @@ function buildActivityPost(o) {
   if (ui.isHttpUrl(o.avatarUrl)) author.iconURL = o.avatarUrl;
   embed.setAuthor(author);
 
-  // Profile status sits ABOVE the card, in the message text (an embed can't
-  // put anything above its own author line). No status set → a random
-  // "anime lore" line instead, as long as they haven't hidden statuses.
+  // Kept separate from the author row, at the top of the embed description.
+  // Discord renders -# as small text, matching the footer's compact feel.
   const custom = look?.profile?.tagline ? ui.clip(String(look.profile.tagline).replace(/\s+/g, ' ').trim(), 90) : null;
   const statusText = show.has('status') ? custom || randomFallbackStatus() : null;
-  const statusFooter = statusText ? `💬 “${statusText}”` : null; // footer is plain text, so no markdown here
+  const statusLine = statusText ? `-# ${ui.esc(statusText)}` : null;
 
-  // Under the cover, all on ONE line: badges + profile tags | what AniTracker
-  // users did with the show. Discord adds "• Today at 9:33 PM" at the end.
+  // Keep the footer short: identity labels and the compact community summary.
   const badges = ownerId ? social.badgesFor(ownerId).map((b) => b.label) : [];
   const tagNames = require('./profileTags').namesOf(look);
   const footerParts = [];
-  if (statusFooter) footerParts.push(statusFooter); // status always comes first
   const identity = [...badges, ...tagNames].join(' · ');
   if (identity) footerParts.push(identity);
   if (o.communityLine) footerParts.push(o.communityLine);
@@ -313,7 +310,7 @@ function buildActivityPost(o) {
     const caption = captionLine(activity);
     const heading = style === 'minimal' ? '##' : '#';
     const title = `${heading} [${ui.esc(ui.clip(si.rootTitle || 'Unknown title', 90))}](${si.rootSiteUrl || m.siteUrl})`;
-    const parts = [`${caption}\n${title}`];
+    const parts = [statusLine, `${caption}\n${title}`].filter(Boolean);
 
     // Right under the title: which season, then how far through it they are.
     const under = [];

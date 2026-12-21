@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node index.js",
     "deploy-commands": "node deploy-commands.js",
-    "check": "node -e \"const fs=require('fs'),cp=require('child_process');const files=['index.js','storage.js','commands.js','oauth.js','feedback.js','anilist.js','moreInfo.js','imageColor.js','deploy-commands.js','changelog.js',...['features','dashboard'].flatMap(d=>fs.readdirSync(d).filter(f=>f.endsWith('.js')).map(f=>d+'/'+f))];for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});\""
+    "check": "node -e \"const fs=require('fs'),cp=require('child_process');const files=['index.js','storage.js','commands.js','oauth.js','feedback.js','anilist.js','moreInfo.js','imageColor.js','deploy-commands.js','changelog.js',...['features','dashboard'].flatMap(d=>fs.readdirSync(d).filter(f=>f.endsWith('.js')).map(f=>d+'/'+f))];for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});\"",
+    "test": "node --test"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.0",

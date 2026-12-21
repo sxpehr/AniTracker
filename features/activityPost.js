@@ -1,7 +1,7 @@
 const { ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } = require('discord.js');
 const ui = require('./ui');
 const social = require('./social');
-const { pickTags } = require('./tags');
+const { pickTags, searchUrl } = require('./tags');
 const { paletteFor } = require('./themes');
 
 /* ---------------------------------------------------------------------------
@@ -198,7 +198,7 @@ function postButtons(rootId, infoMediaId, { likeCount = 0 } = {}) {
     likeButton(rootId, likeCount),
     new ButtonBuilder().setCustomId(`rvw_${target}`).setLabel('Review').setEmoji('✍️').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`col_${rootId}`).setLabel('Save').setEmoji('🗂️').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`info_${target}`).setLabel('More info').setEmoji('📊').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`info_${target}`).setLabel('Info').setEmoji('📊').setStyle(ButtonStyle.Secondary),
   ]);
 }
 
@@ -333,7 +333,7 @@ function buildActivityPost(o) {
       if (show.has('popularity') && si.popularityRank) info.push(`❤️ #${si.popularityRank} Most Popular`);
       if (mature) info.push(spoilerCover ? '🔞 Mature · cover in spoiler' : hideCover ? '🔞 Mature · cover hidden' : '🔞 Mature');
       const tags = show.has('genres') ? pickTags(m.tags, m.genres, 3) : [];
-      if (tags.length) info.push(`🏷️ ${tags.map((t) => ui.esc(t)).join(', ')}`);
+      if (tags.length) info.push(`🏷️ ${tags.map((t) => `[${ui.esc(t)}](${searchUrl(t)})`).join(', ')}`);
       if (info.length) parts.push(info.join('  •  '));
       if (show.has('description')) {
         const syn = ui.clip(stripDescription(m.description), style === 'compact' ? 100 : 160);

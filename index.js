@@ -50,6 +50,8 @@ const { setup: setupFeatures } = require('./features/ctx');
 const ui = require('./features/ui');
 const social = require('./features/social');
 const statsEngine = require('./features/statsEngine');
+const globalWatchStats = require('./features/globalWatchStats');
+const noticeCooldown = require('./features/noticeCooldown');
 const { paletteFor, buildBannerRouter } = require('./features/themes');
 const socialCommands = require('./features/commandsSocial');
 const profileFeature = require('./features/profile');
@@ -413,7 +415,13 @@ function prettyPerm(name) {
 // Can't post anywhere? Tell the server owner once, by DM, exactly what's
 // missing and how to fix it (the bot can't speak in the server itself).
 // Best-effort: owners with DMs closed are simply skipped.
-async function dmOwnerMissingPerms(guild, where, missing) {
+async function dmOwnerMissingPerms(guild, where, missing, guildData = null) {
+  const data = guildData ? null : await loadData();
+  const record = guildData || ensureGuildData(data, guild.id);
+  // Persist the attempt before any network call. This prevents welcome and
+  // polling paths (or a failed DM) from retrying on every poll/restart.
+  if (!noticeCooldown.claim(record)) return false;
+  if (!guildData) await saveData();
   try {
     const owner = await guild.fetchOwner();
     const list = missing.map(prettyPerm).join(', ');
@@ -432,7 +440,7 @@ async function dmOwnerMissingPerms(guild, where, missing) {
     return true;
   } catch (e) {
     console.warn(`Couldn't DM the owner of ${guild.name} about missing permissions: ${e.message}`);
-    return false;
+    return true; // the attempt timestamp was recorded even if delivery failed
   }
 }
 
@@ -526,7 +534,9 @@ client.on(Events.GuildCreate, async (guild) => {
     const channel = welcome.pickChannel(guild, (c) => missingChannelPerms(c).length === 0);
     if (!channel) {
       console.warn(`No channel to welcome ${guild.name} in (no permission anywhere).`);
-      await dmOwnerMissingPerms(guild, 'in any channel', REQUIRED_CHANNEL_PERMS.map(([name]) => name));
+      const data = await loadData();
+      await dmOwnerMissingPerms(guild, 'in any channel', REQUIRED_CHANNEL_PERMS.map(([name]) => name), ensureGuildData(data, guild.id));
+      await saveData();
       return;
     }
     await channel.send(welcome.welcomePayload(client));
@@ -1960,6 +1970,41 @@ async function pollOnce() {
   }
 
   // 3) Stats & streaks — recorded even when posting is off.
+  // Global All-Time Watches counts each observed ListActivity once per AniList
+  // account. The per-account high-water mark avoids cross-server duplicates
+  // without an ever-growing event ledger, and is independent of Discord sends.
+  globalWatchStats.seed(data);
+  let watchesChanged = false;
+  for (const [anilistId, f] of feeds) {
+    const { baseline, events } = globalWatchStats.pending(data, anilistId, f.activities);
+    if (baseline) {
+      watchesChanged = true;
+      continue;
+    }
+    let processedThrough = Number(data.watchStatLastActivityId[String(anilistId)]) || 0;
+    for (const activity of events) {
+      if (activity.__typename === 'ListActivity' && activity.media?.type === 'ANIME') {
+        try {
+          const seasonInfo = await resolveSeasonInfo(activity.media.id, titleOf(activity.media), activity.media.siteUrl, activity.media.type);
+          globalWatchStats.add(data, seasonInfo.rootId, {
+            title: seasonInfo.rootTitle,
+            siteUrl: seasonInfo.rootSiteUrl,
+            cover: activity.media.coverImage?.large,
+          });
+          watchesChanged = true;
+        } catch (e) {
+          console.warn(`Failed counting AniList activity ${activity.id} for ${anilistId}:`, e.message);
+          break; // retry this activity next poll; don't move past the gap
+        }
+      }
+      processedThrough = Number(activity.id) || processedThrough;
+    }
+    if (processedThrough > (Number(data.watchStatLastActivityId[String(anilistId)]) || 0)) {
+      globalWatchStats.advance(data, anilistId, processedThrough);
+      watchesChanged = true;
+    }
+  }
+  if (watchesChanged) coreChanged = true;
   let statsChanged = false;
   for (const [anilistId, f] of feeds) {
     try {
@@ -1988,12 +2033,8 @@ async function pollOnce() {
         console.warn(`Can't post in #${channel.name} (${guildId}) — missing ${missing.join(', ')}. Skipping until fixed.`);
       }
       // DM the owner about it, at most once a week per server (saved, so restarts don't repeat it).
-      if (!guildData.permNoticeAt || Date.now() - guildData.permNoticeAt > 7 * 86400000) {
-        guildData.permNoticeAt = Date.now();
-        changed = true;
-        const guild = client.guilds.cache.get(guildId);
-        if (guild) await dmOwnerMissingPerms(guild, `in #${channel.name}`, missing);
-      }
+      const guild = client.guilds.cache.get(guildId);
+      if (guild && await dmOwnerMissingPerms(guild, `in #${channel.name}`, missing, guildData)) changed = true;
       continue;
     }
     warnedChannels.delete(channel.id);
@@ -2069,13 +2110,6 @@ async function pollOnce() {
           let seasonInfo = null;
           if (activity.__typename === 'ListActivity' && activity.media) {
             seasonInfo = await resolveSeasonInfo(activity.media.id, titleOf(activity.media), activity.media.siteUrl, activity.media.type);
-            const key = String(seasonInfo.rootId);
-            const entry = data.watchStats[key] || { title: seasonInfo.rootTitle, siteUrl: seasonInfo.rootSiteUrl, count: 0 };
-            entry.count += 1;
-            entry.title = seasonInfo.rootTitle;
-            entry.siteUrl = seasonInfo.rootSiteUrl;
-            entry.cover = activity.media.coverImage?.large || entry.cover || null;
-            data.watchStats[key] = entry;
           }
 
           const { accent, ...payload } = await buildPostPayload({ username: user.username, avatarUrl: user.avatar, activity, seasonInfo, look, ownerId, mentionId, streak, cfg, guildId, discordId: ownerId || user.addedBy || null });

@@ -417,6 +417,10 @@ async function dmOwnerMissingPerms(guild, where, missing, guildData = null) {
   const data = guildData ? null : await loadData();
   const record = guildData || ensureGuildData(data, guild.id);
   if (record.permNoticeAt && Date.now() - record.permNoticeAt < 7 * 86400000) return false;
+  // Persist the attempt before any network call. This prevents welcome and
+  // polling paths (or a failed DM) from retrying on every poll/restart.
+  record.permNoticeAt = Date.now();
+  if (!guildData) await saveData();
   try {
     const owner = await guild.fetchOwner();
     const list = missing.map(prettyPerm).join(', ');
@@ -432,12 +436,10 @@ async function dmOwnerMissingPerms(guild, where, missing, guildData = null) {
       ].join('\n'),
       allowedMentions: { parse: [] },
     });
-    record.permNoticeAt = Date.now();
-    if (!guildData) await saveData();
     return true;
   } catch (e) {
     console.warn(`Couldn't DM the owner of ${guild.name} about missing permissions: ${e.message}`);
-    return false;
+    return true; // the attempt timestamp was recorded even if delivery failed
   }
 }
 

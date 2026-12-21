@@ -15,7 +15,9 @@ function seed(core) {
   for (const guild of Object.values(core.guilds || {})) {
     for (const user of guild.users || []) {
       const id = String(user.id);
-      core.watchStatLastActivityId[id] = Math.max(Number(core.watchStatLastActivityId[id]) || 0, Number(user.lastActivityId) || 0);
+      if (!Object.hasOwn(core.watchStatLastActivityId, id) && Number(user.lastActivityId) > 0) {
+        core.watchStatLastActivityId[id] = Number(user.lastActivityId);
+      }
     }
   }
   return core.watchStatLastActivityId;

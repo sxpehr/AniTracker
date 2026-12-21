@@ -38,7 +38,7 @@ const {
   getMediaRelations,
   getMediaDetails,
 } = require('./anilist');
-const { getDominantColor, DEFAULT_COLOR } = require('./imageColor');
+const { getCoverColor, DEFAULT_COLOR } = require('./imageColor');
 const { buildDashboardRouter } = require('./dashboard/routes');
 const { buildOAuthRouter, signInUrlFor, isOAuthConfigured } = require('./oauth');
 const { buildMoreInfo } = require('./moreInfo');
@@ -164,6 +164,7 @@ setupFeatures({
   respond,
   signInUrlFor,
   isOAuthConfigured,
+  announceRating: (...args) => announceRating(...args),
   setLiveActivity: (data, account, on, by) => setLiveActivity(data, account, on, by),
   applyRecommendVote: (...args) => applyRecommendVote(...args),
   buildActivityPreview: (...args) => buildActivityPreview(...args),
@@ -1798,12 +1799,41 @@ async function resolveSeasonInfo(mediaId, fallbackTitle, fallbackSiteUrl, mediaT
   return result;
 }
 
-// AniList gives most covers a colour; only decode the image when it doesn't.
+// The side-bar colour: worked out from the cover itself (what covers most of
+// the picture — see imageColor.js). AniList's own single "cover colour" is
+// only the fallback for when the image can't be read, since it sometimes
+// latches onto a small accent instead of the main colour.
 async function coverColor(media) {
-  const hex = media?.coverImage?.color;
-  if (typeof hex === 'string' && /^#?[0-9a-f]{6}$/i.test(hex)) return parseInt(hex.replace('#', ''), 16);
   const cover = media?.coverImage || {};
-  return getDominantColor(cover.medium || cover.large || cover.extraLarge);
+  const picked = await getCoverColor(cover.medium || cover.large || cover.extraLarge).catch(() => null);
+  if (typeof picked === 'number') return picked;
+  const hex = cover.color;
+  if (typeof hex === 'string' && /^#?[0-9a-f]{6}$/i.test(hex)) return parseInt(hex.replace('#', ''), 16);
+  return DEFAULT_COLOR;
+}
+
+// "Sep rated Orange 9/10." — a short, quiet line in the server's feed channel
+// when someone rates something for the first time (not on edits). Skipped for
+// private profiles and for people hiding their recent activity.
+async function announceRating({ userId, guildId, title, score }) {
+  try {
+    if (!guildId || !title) return;
+    const [data, soc] = await Promise.all([loadData(), loadSocial()]);
+    const channelId = data.guilds?.[guildId]?.channelId;
+    if (!channelId) return;
+    const u = social.peekUser(soc, userId);
+    if (u.privacy.profile === 'private' || u.privacy.hide.includes('activity')) return;
+    const channel = await client.channels.fetch(channelId).catch(() => null);
+    if (!channel || missingChannelPerms(channel).length) return;
+    const name = social.anilistFor(data, userId)?.name || (await client.users.fetch(userId).catch(() => null))?.username || 'Someone';
+    await channel.send({
+      content: `⭐ ${ui.esc(ui.clip(name, 40))} rated ${ui.esc(ui.clip(title, 80))} ${score}/10.`,
+      allowedMentions: { parse: [] },
+      flags: MessageFlags.SuppressNotifications,
+    });
+  } catch (e) {
+    console.warn('Rating announcement failed:', e.message);
+  }
 }
 
 async function buildPostPayload({ username, avatarUrl = null, activity, seasonInfo, look, ownerId, mentionId, streak, cfg, guildId = null, likeCount = 0, preview = false, discordId = null }) {

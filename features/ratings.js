@@ -127,12 +127,15 @@ async function saveRating(userId, guildId, media, score, note) {
   const s = await ctx.loadSocial();
   s.ratings ||= {};
   const mine = (s.ratings[userId] ||= {});
+  const isNew = !mine[media.id];
   const snap = snapshot(media);
   mine[media.id] = { s: score, n: note || null, at: new Date().toISOString(), t: snap.title, c: snap.cover, u: snap.siteUrl };
   const u = social.getUser(s, userId);
   social.markGuild(u, guildId);
   await ctx.saveSocial();
   rememberTitle(media.id, snap.title);
+  // First rating of this title → a short public line in the feed channel (edits stay quiet).
+  if (isNew) ctx.announceRating?.({ userId, guildId, title: snap.title, score }).catch?.(() => {});
   return mine[media.id];
 }
 

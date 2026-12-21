@@ -117,6 +117,35 @@ function captionLine(activity) {
   return plainWatch ? `▶️ ${text}` : `${text} ${statusEmoji(activity.status)}`;
 }
 
+// "Ecpro10 watched 2 episodes of Re:Zero!" — the line that leads each post
+// (and shows up in notifications, where embeds don't).
+function notificationLine(username, activity, rootTitle) {
+  const who = ui.esc(ui.clip(username || 'Someone', 40));
+  if (activity.__typename === 'TextActivity') return `${who} posted a status update.`;
+  if (activity.__typename === 'MessageActivity') return `${who} sent a message.`;
+  if (activity.__typename !== 'ListActivity' || !activity.media) return `${who} has new AniList activity.`;
+  const title = ui.esc(ui.clip(rootTitle || 'something', 80));
+  const manga = activity.media.type === 'MANGA';
+  const s = (activity.status || '').toLowerCase();
+  const n = progressCount(activity.progress);
+  const unit = manga ? 'chapter' : 'episode';
+  const amount = n > 1 ? `${n} ${unit}s` : `${manga ? 'a' : 'an'} ${unit}`;
+  if (s.includes('complet')) return `${who} completed ${title}!`;
+  if (s.includes('drop')) return `${who} dropped ${title}.`;
+  if (s.includes('paus')) return `${who} paused ${title}.`;
+  if (s.includes('plan')) return `${who} added ${title} to their ${manga ? 'reading list' : 'watchlist'}!`;
+  if (s.includes('rewatch') || s.includes('reread')) {
+    return n ? `${who} ${s.includes('reread') ? 'reread' : 'rewatched'} ${amount} of ${title}!` : `${who} rewatched ${title}!`;
+  }
+  if (s.includes('watch') || s.includes('read')) {
+    const reading = manga || s.includes('read');
+    if (!reading && String(activity.progress).trim() === '1') return `${who} just started watching ${title}!`;
+    if (reading && String(activity.progress).trim() === '1') return `${who} just started reading ${title}!`;
+    return n ? `${who} ${reading ? 'read' : 'watched'} ${amount} of ${title}!` : `${who} ${reading ? 'read' : 'watched'} ${title}!`;
+  }
+  return `${who} updated ${title}.`;
+}
+
 function lastNumber(progress) {
   const nums = String(progress || '')
     .split('-')
@@ -196,7 +225,8 @@ function stripMarkup(text) {
 /**
  * Classic activity post (an embed), with the newer details folded in.
  *
- *   💬 “losing to my backlog”                      ← profile status (message text, above the card)
+ *   Sep watched an episode of Re:ZERO!             ← message text (this is what notifications show)
+ *   @Sep                                           ← the quiet ping
  *  ┌──────────────────────────────────────────────┐
  *  │ (avatar) Sep 🔥 5                             │  author line, links to AniList
  *  │ ▶️ Watched an episode of                      │
@@ -206,7 +236,7 @@ function stripMarkup(text) {
  *  │ ⭐ 8.4/10 • ❤️ #12 • 🔞 • 🏷️ tags              │
  *  │ short synopsis…                               │
  *  │ [ big cover ]                                 │  full style (thumbnail otherwise)
- *  │ Binge Watcher | AniTracker · 👥 4 watching … • Today at 4:12 │  tags | community, one line; Discord adds the date
+ *  │ 💬 “status” | Binge Watcher | AniTracker · 👥 4 watching … • Today at 4:12 │  one line; Discord adds the date
  *  └──────────────────────────────────────────────┘
  *  [🤍 Like] [✍️ Review] [🗂️ Save] [📊 More info]
  *
@@ -253,13 +283,14 @@ function buildActivityPost(o) {
   // "anime lore" line instead, as long as they haven't hidden statuses.
   const custom = look?.profile?.tagline ? ui.clip(String(look.profile.tagline).replace(/\s+/g, ' ').trim(), 90) : null;
   const statusText = show.has('status') ? custom || randomFallbackStatus() : null;
-  const bubble = statusText ? `💬 *“${statusText.replace(/[\\*_~`|]/g, '\\$&')}”*` : null;
+  const statusFooter = statusText ? `💬 “${statusText}”` : null; // footer is plain text, so no markdown here
 
   // Under the cover, all on ONE line: badges + profile tags | what AniTracker
   // users did with the show. Discord adds "• Today at 9:33 PM" at the end.
   const badges = ownerId ? social.badgesFor(ownerId).map((b) => b.label) : [];
   const tagNames = require('./profileTags').namesOf(look);
   const footerParts = [];
+  if (statusFooter) footerParts.push(statusFooter); // status always comes first
   const identity = [...badges, ...tagNames].join(' · ');
   if (identity) footerParts.push(identity);
   if (o.communityLine) footerParts.push(o.communityLine);
@@ -334,8 +365,10 @@ function buildActivityPost(o) {
     setFooter();
   }
 
-  // Message text above the card: the quiet ping, then the status bubble.
-  const lines = [mentionId ? `<@${mentionId}>` : null, bubble].filter(Boolean);
+  // Message text above the card — this is what shows in notifications:
+  // a plain sentence about what happened, then the quiet ping.
+  const rootTitle = seasonInfo?.rootTitle || activity.media?.title?.english || activity.media?.title?.romaji;
+  const lines = [notificationLine(username, activity, rootTitle), mentionId ? `<@${mentionId}>` : null].filter(Boolean);
   const payload = { embeds: [embed], components, allowedMentions: mentionId ? { users: [mentionId] } : { parse: [] }, accent, spoilerUrl };
   if (lines.length) payload.content = lines.join('\n');
   if (mentionId) payload.flags = MessageFlags.SuppressNotifications; // quiet ping: no sound/push
@@ -360,10 +393,8 @@ function buildCatchUpPost({ username, avatarUrl, items, mentionId, color }) {
   const cover = items.find((it) => ui.isHttpUrl(it.cover))?.cover;
   if (cover) embed.setThumbnail(cover);
   const payload = { embeds: [embed], components: [], allowedMentions: mentionId ? { users: [mentionId] } : { parse: [] } };
-  if (mentionId) {
-    payload.content = `<@${mentionId}>`;
-    payload.flags = MessageFlags.SuppressNotifications;
-  }
+  payload.content = [`${ui.esc(ui.clip(username || 'Someone', 40))} caught up on ${items.length} update${items.length === 1 ? '' : 's'}!`, mentionId ? `<@${mentionId}>` : null].filter(Boolean).join('\n');
+  if (mentionId) payload.flags = MessageFlags.SuppressNotifications;
   return payload;
 }
 
@@ -396,4 +427,4 @@ function findButtonId(componentsJson, prefix) {
   return found;
 }
 
-module.exports = { buildActivityPost, buildCatchUpPost, progressWords, postButtons, withLikeCount, findButtonId, seasonProgress, statusVerb, statusEmoji, fluentCaption, FALLBACK_STATUSES, NEW_FIELDS };
+module.exports = { buildActivityPost, buildCatchUpPost, progressWords, postButtons, withLikeCount, findButtonId, seasonProgress, statusVerb, statusEmoji, fluentCaption, notificationLine, FALLBACK_STATUSES, NEW_FIELDS };

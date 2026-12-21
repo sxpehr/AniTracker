@@ -404,4 +404,4 @@ function findButtonId(componentsJson, prefix) {
   return found;
 }
 
-module.exports = { buildActivityPost, buildCatchUpPost, progressWords, postButtons, withLikeCount, findButtonId, seasonProgress, statusVerb, statusEmoji, fluentCaption, notificationLine, FALLBACK_STATUSES, NEW_FIELDS };
+module.exports = { buildActivityPost, buildCatchUpPost, progressWords, postButtons, withLikeCount, findButtonId, seasonProgress, statusVerb, statusEmoji, fluentCaption, notificationLine, NEW_FIELDS };

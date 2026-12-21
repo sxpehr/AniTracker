@@ -50,6 +50,7 @@ const { setup: setupFeatures } = require('./features/ctx');
 const ui = require('./features/ui');
 const social = require('./features/social');
 const statsEngine = require('./features/statsEngine');
+const globalWatchStats = require('./features/globalWatchStats');
 const { paletteFor, buildBannerRouter } = require('./features/themes');
 const socialCommands = require('./features/commandsSocial');
 const profileFeature = require('./features/profile');
@@ -1972,62 +1973,34 @@ async function pollOnce() {
   // Global All-Time Watches counts each observed ListActivity once per AniList
   // account. The per-account high-water mark avoids cross-server duplicates
   // without an ever-growing event ledger, and is independent of Discord sends.
-  data.watchStats ||= {};
-  data.watchStatLastActivityId ||= {};
-  data.watchStatEvents ||= {};
-  for (const [eventKey of Object.keys(data.watchStatEvents)) {
-    const split = eventKey.lastIndexOf(':');
-    if (split < 1) continue;
-    const accountId = eventKey.slice(0, split);
-    const activityId = Number(eventKey.slice(split + 1));
-    if (Number.isFinite(activityId)) data.watchStatLastActivityId[accountId] = Math.max(Number(data.watchStatLastActivityId[accountId]) || 0, activityId);
-  }
-  delete data.watchStatEvents;
-  // Existing per-server cursors represent activity already handled by the old
-  // post-based counter. Seed those cursors so this change only counts forward.
-  for (const guildData of Object.values(data.guilds)) {
-    for (const user of guildData.users || []) {
-      const id = String(user.id);
-      data.watchStatLastActivityId[id] = Math.max(Number(data.watchStatLastActivityId[id]) || 0, Number(user.lastActivityId) || 0);
-    }
-  }
+  globalWatchStats.seed(data);
   let watchesChanged = false;
   for (const [anilistId, f] of feeds) {
-    const id = String(anilistId);
-    const lastId = Number(data.watchStatLastActivityId[id]);
-    const activities = [...(f.activities || [])].sort((a, b) => a.id - b.id);
-    if (!Number.isFinite(lastId)) {
-      // First observation establishes a baseline instead of importing the
-      // recent-feed window as new historical watches.
-      data.watchStatLastActivityId[id] = Math.max(0, ...activities.map((a) => Number(a.id) || 0));
+    const { baseline, events } = globalWatchStats.pending(data, anilistId, f.activities);
+    if (baseline) {
       watchesChanged = true;
       continue;
     }
-    let processedThrough = lastId;
-    for (const activity of activities) {
-      if (activity.id <= lastId) continue;
-      if (activity.__typename !== 'ListActivity' || activity.media?.type !== 'ANIME') {
-        processedThrough = Math.max(processedThrough, Number(activity.id) || 0);
-        continue;
+    let processedThrough = Number(data.watchStatLastActivityId[String(anilistId)]) || 0;
+    for (const activity of events) {
+      if (activity.__typename === 'ListActivity' && activity.media?.type === 'ANIME') {
+        try {
+          const seasonInfo = await resolveSeasonInfo(activity.media.id, titleOf(activity.media), activity.media.siteUrl, activity.media.type);
+          globalWatchStats.add(data, seasonInfo.rootId, {
+            title: seasonInfo.rootTitle,
+            siteUrl: seasonInfo.rootSiteUrl,
+            cover: activity.media.coverImage?.large,
+          });
+          watchesChanged = true;
+        } catch (e) {
+          console.warn(`Failed counting AniList activity ${activity.id} for ${anilistId}:`, e.message);
+          break; // retry this activity next poll; don't move past the gap
+        }
       }
-      try {
-        const seasonInfo = await resolveSeasonInfo(activity.media.id, titleOf(activity.media), activity.media.siteUrl, activity.media.type);
-        const key = String(seasonInfo.rootId);
-        const entry = data.watchStats[key] || { title: seasonInfo.rootTitle, siteUrl: seasonInfo.rootSiteUrl, count: 0 };
-        entry.count = Math.max(0, Number(entry.count) || 0) + 1;
-        entry.title = seasonInfo.rootTitle;
-        entry.siteUrl = seasonInfo.rootSiteUrl;
-        entry.cover = activity.media.coverImage?.large || entry.cover || null;
-        data.watchStats[key] = entry;
-        processedThrough = Number(activity.id) || processedThrough;
-        watchesChanged = true;
-      } catch (e) {
-        console.warn(`Failed counting AniList activity ${activity.id} for ${id}:`, e.message);
-        break; // retry this activity next poll; don't move past the gap
-      }
+      processedThrough = Number(activity.id) || processedThrough;
     }
-    if (processedThrough > lastId) {
-      data.watchStatLastActivityId[id] = processedThrough;
+    if (processedThrough > (Number(data.watchStatLastActivityId[String(anilistId)]) || 0)) {
+      globalWatchStats.advance(data, anilistId, processedThrough);
       watchesChanged = true;
     }
   }

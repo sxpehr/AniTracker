@@ -192,11 +192,12 @@ function buildDashboardRouter(client, deps) {
     '/overview',
     wrap(async (req, res) => {
       const data = await loadData();
+      // Refresh Discord's authoritative guild list before reporting server totals.
+      // Fall back to the gateway cache if Discord's API is temporarily unavailable.
+      const guilds = await client.guilds.fetch().catch(() => client.guilds.cache);
       // Count unique tracked AniList accounts in servers the bot is currently in.
-      // Stored data for servers the bot has left should not inflate this metric,
-      // and the same account tracked in several servers should count once.
       const trackedAccounts = new Set();
-      for (const guild of client.guilds.cache.values()) {
+      for (const guild of guilds.values()) {
         for (const user of data.guilds[guild.id]?.users || []) trackedAccounts.add(String(user.id));
       }
       const totalTrackedUsers = trackedAccounts.size;
@@ -209,7 +210,7 @@ function buildDashboardRouter(client, deps) {
       res.json({
         botTag: client.user?.tag || null,
         botAvatar: client.user?.displayAvatarURL?.({ size: 128 }) || null,
-        totalServers: client.guilds.cache.size,
+        totalServers: guilds.size,
         totalTrackedUsers,
         totalRecommendations,
         linkedAccounts: Object.keys(data.linkedAccounts).length,
@@ -237,7 +238,8 @@ function buildDashboardRouter(client, deps) {
     '/servers',
     wrap(async (req, res) => {
       const data = await loadData();
-      const servers = client.guilds.cache.map((guild) => {
+      const guilds = await client.guilds.fetch().catch(() => client.guilds.cache);
+      const servers = guilds.map((guild) => {
         const guildData = data.guilds[guild.id];
         const channel = guildData?.channelId ? guild.channels.cache.get(guildData.channelId) : null;
         return {

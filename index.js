@@ -2110,7 +2110,6 @@ async function pollOnce() {
           let seasonInfo = null;
           if (activity.__typename === 'ListActivity' && activity.media) {
             seasonInfo = await resolveSeasonInfo(activity.media.id, titleOf(activity.media), activity.media.siteUrl, activity.media.type);
-            // Count after a successful send, once per AniList activity across all servers.
           }
 
           const { accent, ...payload } = await buildPostPayload({ username: user.username, avatarUrl: user.avatar, activity, seasonInfo, look, ownerId, mentionId, streak, cfg, guildId, discordId: ownerId || user.addedBy || null });

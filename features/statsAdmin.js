@@ -1,8 +1,8 @@
 /* ---------------------------------------------------------------------------
  * Developer-portal edits to stats (dashboard → Edit Stats).
  *
- *  • All-time watches (core.watchStats): the per-show counter behind the
- *    "Most watched" board — set, add or remove a show.
+ *  • All-time watches (core.watchStats): unique AniList ListActivity events
+ *    counted once per AniList account + activity id, even across servers.
  *  • A person's all-time episodes for one show (stats.users[id].months[*].a):
  *    raising it adds the difference to the latest month they watched it (or
  *    this month); lowering it takes it away from the newest months first.

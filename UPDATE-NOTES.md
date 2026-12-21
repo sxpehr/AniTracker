@@ -1,3 +1,13 @@
+# Dec 20: notification lines, status in footer, better cover colour
+
+- **Message text above the card** (what notifications show): "Sep watched 2 episodes of Re:ZERO!" / "just started watching" (episode 1) / "completed" / "dropped" / "paused" / "added X to their watchlist!" / "read a chapter of", then the quiet ping. Catch-up bundles say "Sep caught up on 5 updates!". The profile status moved out of it.
+- **Footer** (one line): 💬 status first, then badges + profile tags, then AniTracker community counts, then Discord's date.
+- **Cover colour:** worked out from the cover itself (hue-grouped, weighted by how much of the picture is that colour, smoothed to read well on dark mode). AniList's own colour is now only the fallback. Embed side bars are a single flat colour in Discord — gradients aren't possible.
+- **Ratings:** the first time someone rates a title, a short "⭐ Sep rated Orange 9/10." line goes to the server's feed channel (not for private profiles or hidden recent activity; edits stay quiet).
+- **Missing permissions:** the bot DMs the server owner (at most weekly) when it can't post.
+
+---
+
 # Dec 18: profile tags, post polish, new-server tutorial
 
 Restore point: `main` before this branch (`update/tags-and-post-polish`).
@@ -9,6 +19,7 @@ Restore point: `main` before this branch (`update/tags-and-post-polish`).
 - **Status** is shown in quotes; plain "watched an episode" captions lead with ▶️ on the left.
 - **Bot status:** counts down the days to the weekly recap (Mondays, Toronto time); on Monday it says "🎉 Weekly Recap is here!".
 - **AniList priority:** the poll (and scheduled recaps) now run as background work: they keep 8 requests per rate-limit window free and go out ~0.7s apart, so commands/buttons are never queued behind a poll. Commands themselves are unchanged. Also set `POLL_MINUTES=5` on Render.
+- **Missing permissions:** if the bot can't post (on join, or in the tracked channel), it DMs the server owner once with exactly what's missing and how to fix it (repeats at most weekly per server).
 - **Diagnostics:** slow commands (>3s) and slow AniList calls (>3s, with rate-limit wait split out) are logged as `[slow]` / `[anilist]`.
 - **Profile tags:** /settings → 🏷️ Profile tags. 75 tags in 5 categories (+ an Exclusive category that stays hidden until someone is handed one). Each tag has a rule, so they are earned; earned tags stay earned. Pick up to 5, browse by category, or 🔎 search. Picks show as chips on /profile and as text under posts. Rules live in `features/profileTags.js` (one line per tag). New exclusive tags: add to `SPECIAL` and call `grant()`.
 - **Stats:** AniTracker now also counts late-night (midnight–5am) and rewatched episodes for the 3AM Watcher / Rewatch Addict tags (only counts from now on).

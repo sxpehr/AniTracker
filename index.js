@@ -38,7 +38,7 @@ const {
   getMediaRelations,
   getMediaDetails,
 } = require('./anilist');
-const { getDominantColor, DEFAULT_COLOR } = require('./imageColor');
+const { getCoverColor, DEFAULT_COLOR } = require('./imageColor');
 const { buildDashboardRouter } = require('./dashboard/routes');
 const { buildOAuthRouter, signInUrlFor, isOAuthConfigured } = require('./oauth');
 const { buildMoreInfo } = require('./moreInfo');
@@ -164,6 +164,7 @@ setupFeatures({
   respond,
   signInUrlFor,
   isOAuthConfigured,
+  announceRating: (...args) => announceRating(...args),
   setLiveActivity: (data, account, on, by) => setLiveActivity(data, account, on, by),
   applyRecommendVote: (...args) => applyRecommendVote(...args),
   buildActivityPreview: (...args) => buildActivityPreview(...args),
@@ -409,6 +410,32 @@ function prettyPerm(name) {
   return name.replace(/([a-z])([A-Z])/g, '$1 $2');
 }
 
+// Can't post anywhere? Tell the server owner once, by DM, exactly what's
+// missing and how to fix it (the bot can't speak in the server itself).
+// Best-effort: owners with DMs closed are simply skipped.
+async function dmOwnerMissingPerms(guild, where, missing) {
+  try {
+    const owner = await guild.fetchOwner();
+    const list = missing.map(prettyPerm).join(', ');
+    await owner.send({
+      content: [
+        `👋 Hi! I'm **AniTracker**, and I'm in **${guild.name}** — but I can't post ${where}.`,
+        `I'm missing these permissions: **${list}**.`,
+        '',
+        '**To fix it:** Server Settings → Roles → **AniTracker** → turn those permissions on.',
+        'If that role already has them, check the channel itself: channel settings → Permissions → **AniTracker**.',
+        '',
+        'Once that\'s done, run `/setchannel` in the channel you want updates in. Nothing else to do!',
+      ].join('\n'),
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  } catch (e) {
+    console.warn(`Couldn't DM the owner of ${guild.name} about missing permissions: ${e.message}`);
+    return false;
+  }
+}
+
 // Replies (or edits a deferred reply) without ever throwing — an expired
 // interaction must not be able to crash anything.
 async function respond(interaction, payload) {
@@ -499,6 +526,7 @@ client.on(Events.GuildCreate, async (guild) => {
     const channel = welcome.pickChannel(guild, (c) => missingChannelPerms(c).length === 0);
     if (!channel) {
       console.warn(`No channel to welcome ${guild.name} in (no permission anywhere).`);
+      await dmOwnerMissingPerms(guild, 'in any channel', REQUIRED_CHANNEL_PERMS.map(([name]) => name));
       return;
     }
     await channel.send(welcome.welcomePayload(client));
@@ -1771,12 +1799,41 @@ async function resolveSeasonInfo(mediaId, fallbackTitle, fallbackSiteUrl, mediaT
   return result;
 }
 
-// AniList gives most covers a colour; only decode the image when it doesn't.
+// The side-bar colour: worked out from the cover itself (what covers most of
+// the picture — see imageColor.js). AniList's own single "cover colour" is
+// only the fallback for when the image can't be read, since it sometimes
+// latches onto a small accent instead of the main colour.
 async function coverColor(media) {
-  const hex = media?.coverImage?.color;
-  if (typeof hex === 'string' && /^#?[0-9a-f]{6}$/i.test(hex)) return parseInt(hex.replace('#', ''), 16);
   const cover = media?.coverImage || {};
-  return getDominantColor(cover.medium || cover.large || cover.extraLarge);
+  const picked = await getCoverColor(cover.medium || cover.large || cover.extraLarge).catch(() => null);
+  if (typeof picked === 'number') return picked;
+  const hex = cover.color;
+  if (typeof hex === 'string' && /^#?[0-9a-f]{6}$/i.test(hex)) return parseInt(hex.replace('#', ''), 16);
+  return DEFAULT_COLOR;
+}
+
+// "Sep rated Orange 9/10." — a short, quiet line in the server's feed channel
+// when someone rates something for the first time (not on edits). Skipped for
+// private profiles and for people hiding their recent activity.
+async function announceRating({ userId, guildId, title, score }) {
+  try {
+    if (!guildId || !title) return;
+    const [data, soc] = await Promise.all([loadData(), loadSocial()]);
+    const channelId = data.guilds?.[guildId]?.channelId;
+    if (!channelId) return;
+    const u = social.peekUser(soc, userId);
+    if (u.privacy.profile === 'private' || u.privacy.hide.includes('activity')) return;
+    const channel = await client.channels.fetch(channelId).catch(() => null);
+    if (!channel || missingChannelPerms(channel).length) return;
+    const name = social.anilistFor(data, userId)?.name || (await client.users.fetch(userId).catch(() => null))?.username || 'Someone';
+    await channel.send({
+      content: `⭐ ${ui.esc(ui.clip(name, 40))} rated ${ui.esc(ui.clip(title, 80))} ${score}/10.`,
+      allowedMentions: { parse: [] },
+      flags: MessageFlags.SuppressNotifications,
+    });
+  } catch (e) {
+    console.warn('Rating announcement failed:', e.message);
+  }
 }
 
 async function buildPostPayload({ username, avatarUrl = null, activity, seasonInfo, look, ownerId, mentionId, streak, cfg, guildId = null, likeCount = 0, preview = false, discordId = null }) {
@@ -1929,6 +1986,13 @@ async function pollOnce() {
       if (!warnedChannels.has(channel.id)) {
         warnedChannels.add(channel.id);
         console.warn(`Can't post in #${channel.name} (${guildId}) — missing ${missing.join(', ')}. Skipping until fixed.`);
+      }
+      // DM the owner about it, at most once a week per server (saved, so restarts don't repeat it).
+      if (!guildData.permNoticeAt || Date.now() - guildData.permNoticeAt > 7 * 86400000) {
+        guildData.permNoticeAt = Date.now();
+        changed = true;
+        const guild = client.guilds.cache.get(guildId);
+        if (guild) await dmOwnerMissingPerms(guild, `in #${channel.name}`, missing);
       }
       continue;
     }

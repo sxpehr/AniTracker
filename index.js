@@ -2001,8 +2001,13 @@ async function pollOnce() {
       watchesChanged = true;
       continue;
     }
+    let processedThrough = lastId;
     for (const activity of activities) {
-      if (activity.id <= lastId || activity.__typename !== 'ListActivity' || activity.media?.type !== 'ANIME') continue;
+      if (activity.id <= lastId) continue;
+      if (activity.__typename !== 'ListActivity' || activity.media?.type !== 'ANIME') {
+        processedThrough = Math.max(processedThrough, Number(activity.id) || 0);
+        continue;
+      }
       try {
         const seasonInfo = await resolveSeasonInfo(activity.media.id, titleOf(activity.media), activity.media.siteUrl, activity.media.type);
         const key = String(seasonInfo.rootId);
@@ -2012,14 +2017,15 @@ async function pollOnce() {
         entry.siteUrl = seasonInfo.rootSiteUrl;
         entry.cover = activity.media.coverImage?.large || entry.cover || null;
         data.watchStats[key] = entry;
+        processedThrough = Number(activity.id) || processedThrough;
         watchesChanged = true;
       } catch (e) {
         console.warn(`Failed counting AniList activity ${activity.id} for ${id}:`, e.message);
+        break; // retry this activity next poll; don't move past the gap
       }
     }
-    const newestId = Math.max(lastId, ...activities.map((a) => Number(a.id) || 0));
-    if (newestId > lastId) {
-      data.watchStatLastActivityId[id] = newestId;
+    if (processedThrough > lastId) {
+      data.watchStatLastActivityId[id] = processedThrough;
       watchesChanged = true;
     }
   }
